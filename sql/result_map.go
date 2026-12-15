@@ -425,7 +425,7 @@ func (s *rowDestination) findFromStruct(tp reflect.Type, columnIndex map[string]
 		if !ok {
 			continue
 		}
-		// set the index
-		s.indexes[index] = append(walk, field.Index...)
+		// Give each field its own path so siblings cannot overwrite a shared backing array.
+		s.indexes[index] = slices.Concat(walk, field.Index)
 	}
 }
