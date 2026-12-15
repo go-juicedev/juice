@@ -540,6 +540,25 @@ func TestRowDestination_Destination_AnonymousStruct_result_map_test(t *testing.T
 	}
 }
 
+func TestBindDeeplyEmbeddedFields(t *testing.T) {
+	type Coordinates struct {
+		X int `column:"x"`
+		Y int `column:"y"`
+	}
+	type Point struct{ Coordinates }
+	type Location struct{ Point }
+	type Record struct{ Location }
+
+	rows := NewRowsBuffer([]string{"x", "y"}, [][]any{{int64(11), int64(22)}})
+	got, err := Bind[Record](rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.X != 11 || got.Y != 22 {
+		t.Fatalf("got (X, Y) = (%d, %d), want (11, 22)", got.X, got.Y)
+	}
+}
+
 func TestRowDestination_Destination_CustomTag_result_map_test(t *testing.T) {
 	dest := &rowDestination{}
 	var cts CustomTagStruct
