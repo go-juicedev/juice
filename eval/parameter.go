@@ -202,18 +202,16 @@ type GenericParameter struct {
 }
 
 func (g *GenericParameter) get(name string) (reflect.Value, bool) {
-	var (
-		param Parameter
-		value = g.Value
-	)
-
-	var found = true
+	value := g.Value
+	found := true
 	stringutil.WalkByStep(name, '.', func(i int, item string) bool {
 		// only unwrap when the value need to call Get method
 		value = reflectlite.Unwrap(value)
 
-		// match the value type
-		// only map, struct, slice and array can be wrapped as parameter
+		// Call Get on each concrete type so escape analysis can keep the
+		// temporary wrappers on the stack. A shared Parameter interface call
+		// here makes them escape to the heap on each path segment.
+		var exists bool
 		switch value.Kind() {
 		case reflect.Map:
 			// if the map key is not a string type, then return false
@@ -221,7 +219,8 @@ func (g *GenericParameter) get(name string) (reflect.Value, bool) {
 				found = false
 				return false
 			}
-			param = mapParameter{Value: value}
+			param := mapParameter{Value: value}
+			value, exists = param.Get(item)
 		case reflect.Struct:
 			// Initialize the three-level cache if not exists:
 			// Level 1: path position -> to handle different levels in the path (e.g., user.address.street)
@@ -249,20 +248,17 @@ func (g *GenericParameter) get(name string) (reflect.Value, bool) {
 				structFieldIndex[valueType] = fieldIndexes
 			}
 
-			// Create a new structParameter with its field cache pointing to
-			// the cached indexes for its specific type, ensuring different
-			// struct types don't share the same field index cache
-			param = &structParameter{Value: value, fieldIndexes: fieldIndexes}
+			param := structParameter{Value: value, fieldIndexes: fieldIndexes}
+			value, exists = param.Get(item)
 		case reflect.Slice, reflect.Array:
-			param = sliceParameter{Value: value}
+			param := sliceParameter{Value: value}
+			value, exists = param.Get(item)
 		default:
 			// otherwise, return false
 			found = false
 			return false
 		}
 
-		var exists bool
-		value, exists = param.Get(item)
 		if !exists {
 			found = false
 			return false
