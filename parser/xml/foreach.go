@@ -37,7 +37,7 @@ import (
 //   - Index: Variable name for the current index (optional)
 //   - Open: String to prepend before the iteration results
 //   - Close: String to append after the iteration results
-//   - Separator: String to insert between iterations
+//   - Separator: String to insert between iterations that produce SQL
 //
 // Example XML:
 //
@@ -97,127 +97,73 @@ func (f ForeachNode) Accept(translator driver.Translator, p eval.Parameter) (que
 		return "", nil, fmt.Errorf("collection %s can not be iterated", f.Collection)
 	}
 
-	// if valueItem is not a slice
 	for value.Kind() == reflect.Interface {
 		value = value.Elem()
 	}
 
-	switch value.Kind() {
-	case reflect.Array, reflect.Slice:
-		return f.acceptSlice(value, translator, p)
-	case reflect.Map:
-		return f.acceptMap(value, translator, p)
-	default:
+	kind := value.Kind()
+	if kind != reflect.Array && kind != reflect.Slice && kind != reflect.Map {
 		return "", nil, fmt.Errorf("collection %s is not a slice or map", f.Collection)
 	}
-}
-
-func (f ForeachNode) acceptSlice(value reflect.Value, translator driver.Translator, p eval.Parameter) (string, []any, error) {
-	sliceLength := value.Len()
-
-	if sliceLength == 0 {
+	length := value.Len()
+	if length == 0 {
 		return "", nil, nil
 	}
 
 	builder := getStringBuilder()
 	defer putStringBuilder(builder)
 
-	builder.WriteString(f.Open)
-
-	end := sliceLength - 1
-
-	// Create and reuse foreachParameter outside the loop to avoid allocations per iteration
 	fp := eval.NewForeachParameter(p, f.Item, f.Index)
-
-	// Pre-size args assuming roughly one placeholder per item (e.g. IN clauses)
-	// to avoid the early reallocations as the slice grows.
-	args := make([]any, 0, sliceLength)
-
-	for i := range sliceLength {
-
-		fp.ItemValue = value.Index(i)
-		if f.Index != "" {
-			fp.IndexValue = reflectlite.FromInt(i)
-		}
-
+	args = make([]any, 0, length)
+	prefix := f.Open
+	renderItem := func() error {
+		// Delay the prefix until the first child that produces SQL for this item.
+		started := false
 		for _, n := range f.Nodes {
 			q, a, err := n.Accept(translator, fp)
 			if err != nil {
-				return "", nil, err
+				return err
 			}
-			if len(q) > 0 {
-				builder.WriteString(q)
+			if q == "" {
+				continue
 			}
-			if len(a) > 0 {
-				args = append(args, a...)
+			if !started {
+				builder.WriteString(prefix)
+				prefix = f.Separator
+				started = true
 			}
-		}
-
-		if i < end {
-			builder.WriteString(f.Separator)
+			builder.WriteString(q)
+			args = append(args, a...)
 		}
 		fp.Clear()
+		return nil
 	}
 
-	builder.WriteString(f.Close)
+	if kind == reflect.Map {
+		iter := value.MapRange()
+		for iter.Next() {
+			fp.ItemValue = iter.Value()
+			fp.IndexValue = iter.Key()
+			if err := renderItem(); err != nil {
+				return "", nil, err
+			}
+		}
+	} else {
+		for i := range length {
+			fp.ItemValue = value.Index(i)
+			if f.Index != "" {
+				fp.IndexValue = reflectlite.FromInt(i)
+			}
+			if err := renderItem(); err != nil {
+				return "", nil, err
+			}
+		}
+	}
 
-	return builder.String(), args, nil
-}
-
-func (f ForeachNode) acceptMap(value reflect.Value, translator driver.Translator, p eval.Parameter) (string, []any, error) {
-	mapLength := value.Len()
-
-	if mapLength == 0 {
+	if builder.Len() == 0 {
 		return "", nil, nil
 	}
-
-	builder := getStringBuilder()
-	defer putStringBuilder(builder)
-
-	builder.WriteString(f.Open)
-
-	end := mapLength - 1
-
-	var index int
-
-	// Create and reuse foreachParameter outside the loop to avoid allocations per iteration
-	fp := eval.NewForeachParameter(p, f.Item, f.Index)
-
-	iter := value.MapRange()
-
-	// Pre-size args assuming roughly one placeholder per entry to avoid
-	// the early reallocations as the slice grows.
-	args := make([]any, 0, mapLength)
-
-	for iter.Next() {
-
-		fp.ItemValue = iter.Value()
-		fp.IndexValue = iter.Key()
-
-		for _, n := range f.Nodes {
-			q, a, err := n.Accept(translator, fp)
-			if err != nil {
-				return "", nil, err
-			}
-			if len(q) > 0 {
-				builder.WriteString(q)
-			}
-			if len(a) > 0 {
-				args = append(args, a...)
-			}
-		}
-
-		if index < end {
-			builder.WriteString(f.Separator)
-		}
-
-		fp.Clear()
-
-		index++
-	}
-
 	builder.WriteString(f.Close)
-
 	return builder.String(), args, nil
 }
 

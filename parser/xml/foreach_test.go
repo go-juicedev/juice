@@ -296,6 +296,42 @@ func TestForeachNode_Accept_Comprehensive_foreach_test(t *testing.T) {
 	}
 }
 
+func TestForeachNodeSkipsEmptyIterations(t *testing.T) {
+	f := ForeachNode{
+		Collection: "list",
+		Item:       "item",
+		Open:       "(",
+		Close:      ")",
+		Separator:  ",",
+		Nodes: []Node{
+			newTestIf(t, "item > 0", NewTextNode("#{item}")),
+			newTestIf(t, "item > 1", NewTextNode("+1")),
+		},
+	}
+	for _, tt := range []struct {
+		name  string
+		list  any
+		query string
+		args  []any
+	}{
+		{"middle", []int{1, 0, 1}, "(?,?)", []any{1, 1}},
+		{"both ends", [4]int{0, 2, 1, 0}, "(?+1,?)", []any{2, 1}},
+		{"all skipped", []int{0, -1}, "", nil},
+		{"map", map[string]int{"a": 0, "b": 2}, "(?+1)", []any{2}},
+		{"map all skipped", map[string]int{"a": 0, "b": -1}, "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query, args, err := f.Accept(driver.MySQLDriver{}.Translator(), eval.H{"list": tt.list})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if query != tt.query || !equalArgs(args, tt.args) {
+				t.Fatalf("got %q with args %v, want %q with args %v", query, args, tt.query, tt.args)
+			}
+		})
+	}
+}
+
 func TestForeachMapNode_Accept_foreach_test(t *testing.T) {
 	drv := driver.MySQLDriver{}
 	textNode := NewTextNode("(#{item}, #{index})")
