@@ -355,9 +355,8 @@ func evalCallExpr(exp *ast.CallExpr, params Parameter) (reflect.Value, error) {
 	if len(rets) != 2 {
 		return reflect.Value{}, errors.New("invalid number of return values")
 	}
-	errRet := rets[1]
-	if !errRet.IsNil() {
-		return reflect.Value{}, errRet.Interface().(error)
+	if err := errorFromValue(rets[1]); err != nil {
+		return reflect.Value{}, err
 	}
 	return rets[0], nil
 }
@@ -599,6 +598,21 @@ func evalBasicLit(exp *ast.BasicLit) (reflect.Value, error) {
 	}
 }
 
+// errorFromValue extracts a non-nil error result without calling IsNil on
+// concrete error types that cannot be nil (such as value structs).
+func errorFromValue(value reflect.Value) error {
+	if !value.IsValid() || !value.Type().Implements(errType) {
+		return errors.New("evalFunc: cannot convert return value to error")
+	}
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		if value.IsNil() {
+			return nil
+		}
+	}
+	return value.Interface().(error)
+}
+
 // evalFunc evaluates a function call expression.
 func evalFunc(fn reflect.Value, exp *ast.BinaryExpr, params Parameter) (reflect.Value, error) {
 	var args []reflect.Value
@@ -613,12 +627,8 @@ func evalFunc(fn reflect.Value, exp *ast.BinaryExpr, params Parameter) (reflect.
 	if len(out) != 2 {
 		return reflect.Value{}, fmt.Errorf("evalFunc: invalid number of return values: expected 2, got %d", len(out))
 	}
-	if !out[1].IsNil() {
-		// The second return value must implement error.
-		if ok := out[1].Type().Implements(errType); !ok {
-			return reflect.Value{}, errors.New("evalFunc: cannot convert return value to error")
-		}
-		return reflect.Value{}, out[1].Interface().(error)
+	if err := errorFromValue(out[1]); err != nil {
+		return reflect.Value{}, err
 	}
 	return out[0], nil
 }

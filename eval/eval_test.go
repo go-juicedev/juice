@@ -1344,6 +1344,34 @@ func TestCallFuncReturnsError_eval_coverage_test(t *testing.T) {
 	}
 }
 
+type concreteEvalError struct {
+	message string
+}
+
+func (e concreteEvalError) Error() string { return e.message }
+
+func TestCallFuncConcreteErrorReturnDoesNotPanic(t *testing.T) {
+	want := concreteEvalError{message: "concrete error"}
+	fn := func() (int, concreteEvalError) { return 0, want }
+
+	_, err := testEval(`fn()`, H{"fn": fn})
+	if !errors.Is(err, error(want)) || err.Error() != want.Error() {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+}
+
+func TestCallFuncNilConcreteErrorPointerReturnsValue(t *testing.T) {
+	fn := func() (int, *concreteEvalError) { return 7, nil }
+
+	result, err := testEval(`fn()`, H{"fn": fn})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Int() != 7 {
+		t.Fatalf("result = %d, want 7", result.Int())
+	}
+}
+
 func TestCallFuncSecondReturnValueMustBeError_eval_coverage_test(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
